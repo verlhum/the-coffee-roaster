@@ -1,0 +1,440 @@
+package com.example.coffeeroaster.data.roast
+
+import android.content.Context
+import android.os.SystemClock
+import androidx.annotation.VisibleForTesting
+import com.example.coffeeroaster.data.model.RoastLevel
+import com.example.coffeeroaster.data.model.SessionEventType
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.launch
+
+class ActiveRoastManager private constructor(context: Context) {
+
+    private val appContext = context.applicationContext
+    private val preferences = ActiveRoastPreferences(appContext)
+    private val scope = CoroutineScope(Dispatchers.Main + Job())
+    private var tickerJob: Job? = null
+
+    private val _state = MutableStateFlow(ActiveRoastState())
+    val state: StateFlow<ActiveRoastState> = _state.asStateFlow()
+
+    companion object {
+        @Volatile
+        private var INSTANCE: ActiveRoastManager? = null
+
+        fun getInstance(context: Context): ActiveRoastManager {
+            return INSTANCE ?: synchronized(this) {
+                val instance = ActiveRoastManager(context)
+                INSTANCE = instance
+                instance
+            }
+        }
+    }
+
+    init {
+        scope.launch {
+            val savedState = preferences.activeStateFlow.firstOrNull()
+            if (savedState != null) {
+                if (savedState.isActive) {
+                    _state.value = savedState
+                    startTicker()
+                } else if (savedState.isPrepared) {
+                    _state.value = savedState
+                }
+            }
+        }
+    }
+
+    fun prepareRoast(
+        beanId: Long,
+        profileId: Long?,
+        beanNameSnapshot: String,
+        beanBrandSupplierSnapshot: String,
+        profileNameSnapshot: String?,
+        startingWeightGrams: Double?,
+        initialFan: Int,
+        initialPower: Int,
+        targetRoastLevel: RoastLevel,
+        plannedSteps: List<PlannedStepSnapshot>
+    ) {
+        val newState = ActiveRoastState(
+            isActive = false,
+            isPrepared = true,
+            isCooling = false,
+            beanId = beanId,
+            profileId = profileId,
+            beanNameSnapshot = beanNameSnapshot,
+            beanBrandSupplierSnapshot = beanBrandSupplierSnapshot,
+            profileNameSnapshot = profileNameSnapshot,
+            startingWeightGrams = startingWeightGrams,
+            currentFan = initialFan,
+            currentPower = initialPower,
+            targetRoastLevel = targetRoastLevel,
+            actualRoastLevel = targetRoastLevel,
+            startEpochMillis = 0L,
+            startRealtimeMillis = 0L,
+            totalRoastDurationSeconds = 0,
+            coolingDurationSeconds = 0,
+            plannedSteps = plannedSteps.sortedBy { it.elapsedTimeSeconds },
+            events = emptyList()
+        )
+
+        _state.value = newState
+        saveStateToPreferences(newState)
+    }
+
+    fun startTimerFromPrepared() {
+        val current = _state.value
+        if (!current.isPrepared && !current.isActive) return
+
+        val nowEpoch = System.currentTimeMillis()
+        val nowRealtime = SystemClock.elapsedRealtime()
+
+        val initialEvents = mutableListOf<RecordedEventItem>()
+        initialEvents.add(
+            RecordedEventItem(
+                elapsedTimeSeconds = 0,
+                eventType = SessionEventType.FAN_CHANGE,
+                fanSetting = current.currentFan,
+                powerSetting = current.currentPower,
+                notes = "Initial Fan & Power Setting"
+            )
+        )
+
+        val newState = current.copy(
+            isActive = true,
+            isPrepared = false,
+            startEpochMillis = nowEpoch,
+            startRealtimeMillis = nowRealtime,
+            events = initialEvents
+        )
+
+        _state.value = newState
+        lastStepConfirmTimeMillis = 0L
+        saveStateToPreferences(newState)
+        startTicker()
+    }
+
+    fun startRoast(
+        beanId: Long,
+        profileId: Long?,
+        beanNameSnapshot: String,
+        beanBrandSupplierSnapshot: String,
+        profileNameSnapshot: String?,
+        startingWeightGrams: Double?,
+        initialFan: Int,
+        initialPower: Int,
+        targetRoastLevel: RoastLevel,
+        plannedSteps: List<PlannedStepSnapshot>
+    ) {
+        prepareRoast(
+            beanId = beanId,
+            profileId = profileId,
+            beanNameSnapshot = beanNameSnapshot,
+            beanBrandSupplierSnapshot = beanBrandSupplierSnapshot,
+            profileNameSnapshot = profileNameSnapshot,
+            startingWeightGrams = startingWeightGrams,
+            initialFan = initialFan,
+            initialPower = initialPower,
+            targetRoastLevel = targetRoastLevel,
+            plannedSteps = plannedSteps
+        )
+        startTimerFromPrepared()
+    }
+
+    private fun startTicker() {
+        tickerJob?.cancel()
+        tickerJob = scope.launch {
+            while (_state.value.isActive) {
+                tick()
+                delay(1000L)
+            }
+        }
+    }
+
+    private fun tick() {
+        val current = _state.value
+        if (!current.isActive) return
+
+        val nowRealtime = SystemClock.elapsedRealtime()
+        val nowEpoch = System.currentTimeMillis()
+
+        var isReboot = false
+        val roastSec: Int
+        val coolSec: Int
+
+        // Detect device reboot (if SystemClock.elapsedRealtime reset)
+        if (nowRealtime < current.startRealtimeMillis) {
+            isReboot = true
+            // Estimate elapsed time using wall clock diff
+            val wallDiffSec = ((nowEpoch - current.startEpochMillis) / 1000L).coerceAtLeast(0L).toInt()
+            roastSec = wallDiffSec
+            coolSec = 0
+        } else {
+            if (current.isCooling && current.coolingStartRealtimeMillis != null) {
+                roastSec = ((current.coolingStartRealtimeMillis - current.startRealtimeMillis) / 1000L).coerceAtLeast(0L).toInt()
+                coolSec = ((nowRealtime - current.coolingStartRealtimeMillis) / 1000L).coerceAtLeast(0L).toInt()
+            } else {
+                roastSec = ((nowRealtime - current.startRealtimeMillis) / 1000L).coerceAtLeast(0L).toInt()
+                coolSec = 0
+            }
+        }
+
+        var updatedState = current.copy(
+            totalRoastDurationSeconds = roastSec,
+            coolingDurationSeconds = coolSec,
+            isDeviceRebootDetected = isReboot
+        )
+
+        // Check planned step alert triggers
+        val nextStep = updatedState.nextPlannedStep
+        val nextIndex = updatedState.nextPlannedStepIndex
+        if (nextStep != null && nextIndex != null && nextIndex != updatedState.lastAlertedStepIndex) {
+            val scheduledAbs: Int? = updatedState.getScheduledAbsoluteSeconds(nextStep)
+            if (scheduledAbs != null && roastSec >= scheduledAbs) {
+                updatedState = updatedState.copy(lastAlertedStepIndex = nextIndex)
+            }
+        }
+
+        _state.value = updatedState
+    }
+
+    @VisibleForTesting
+    fun setSimulatedDurationForTesting(seconds: Int) {
+        _state.value = _state.value.copy(totalRoastDurationSeconds = seconds)
+    }
+
+    fun changeFan(newFan: Int) {
+        val current = _state.value
+        if (!current.isActive) return
+        val validFan = newFan.coerceIn(1, 9)
+        val event = RecordedEventItem(
+            elapsedTimeSeconds = current.totalRoastDurationSeconds,
+            eventType = SessionEventType.FAN_CHANGE,
+            fanSetting = validFan,
+            powerSetting = current.currentPower,
+            notes = "Fan changed to $validFan"
+        )
+        val newState = current.copy(
+            currentFan = validFan,
+            events = current.events + event
+        )
+        _state.value = newState
+        saveStateToPreferences(newState)
+    }
+
+    fun changePower(newPower: Int) {
+        val current = _state.value
+        if (!current.isActive) return
+        val validPower = newPower.coerceIn(1, 9)
+        val event = RecordedEventItem(
+            elapsedTimeSeconds = current.totalRoastDurationSeconds,
+            eventType = SessionEventType.POWER_CHANGE,
+            fanSetting = current.currentFan,
+            powerSetting = validPower,
+            notes = "Power changed to $validPower"
+        )
+        val newState = current.copy(
+            currentPower = validPower,
+            events = current.events + event
+        )
+        _state.value = newState
+        saveStateToPreferences(newState)
+    }
+
+    fun recordFirstCrack() {
+        val current = _state.value
+        if (!current.isActive || current.firstCrackSeconds != null) return
+        val sec = current.totalRoastDurationSeconds
+        val event = RecordedEventItem(
+            elapsedTimeSeconds = sec,
+            eventType = SessionEventType.FIRST_CRACK,
+            notes = "1st Crack Recorded"
+        )
+        val newState = current.copy(
+            firstCrackSeconds = sec,
+            events = current.events + event
+        )
+        _state.value = newState
+        saveStateToPreferences(newState)
+    }
+
+    fun recordSecondCrack() {
+        val current = _state.value
+        if (!current.isActive || current.secondCrackSeconds != null) return
+        val sec = current.totalRoastDurationSeconds
+        val event = RecordedEventItem(
+            elapsedTimeSeconds = sec,
+            eventType = SessionEventType.SECOND_CRACK,
+            notes = "2nd Crack Recorded"
+        )
+        val newState = current.copy(
+            secondCrackSeconds = sec,
+            events = current.events + event
+        )
+        _state.value = newState
+        saveStateToPreferences(newState)
+    }
+
+    fun beginCooling() {
+        val current = _state.value
+        if (!current.isActive || current.isCooling) return
+        val nowRealtime = SystemClock.elapsedRealtime()
+        val sec = current.totalRoastDurationSeconds
+
+        val event = RecordedEventItem(
+            elapsedTimeSeconds = sec,
+            eventType = SessionEventType.COOLING_START,
+            notes = "Cooling Phase Initiated"
+        )
+
+        val newState = current.copy(
+            isCooling = true,
+            coolingStartRealtimeMillis = nowRealtime,
+            coolingStartSeconds = sec,
+            currentFan = 9,
+            currentPower = 1,
+            events = current.events + event
+        )
+        _state.value = newState
+        saveStateToPreferences(newState)
+    }
+
+    private var lastStepConfirmTimeMillis: Long = 0L
+
+    fun advanceGuidedStep() {
+        val current = _state.value
+        if (!current.isActive) return
+
+        val nextStep = current.nextPlannedStep ?: return
+        if (!current.isReferenceEventOccurred(nextStep)) return
+
+        val now = SystemClock.elapsedRealtime()
+        if (lastStepConfirmTimeMillis != 0L && now - lastStepConfirmTimeMillis < 500L) return
+        lastStepConfirmTimeMillis = now
+
+        val nextIndex = current.currentStepIndex + 1
+
+        val event = RecordedEventItem(
+            elapsedTimeSeconds = current.totalRoastDurationSeconds,
+            eventType = if (nextStep.isCooling) SessionEventType.COOLING_START else SessionEventType.OTHER,
+            fanSetting = nextStep.fanSetting,
+            powerSetting = nextStep.powerSetting,
+            notes = "Step ${nextIndex + 1}: Fan ${nextStep.fanSetting}, Power ${nextStep.powerSetting}"
+        )
+
+        var newState = if (nextStep.isCooling) {
+            val nowRealtime = SystemClock.elapsedRealtime()
+            current.copy(
+                isCooling = true,
+                coolingStartRealtimeMillis = nowRealtime,
+                coolingStartSeconds = current.totalRoastDurationSeconds,
+                currentFan = 9,
+                currentPower = 1,
+                currentStepIndex = nextIndex,
+                events = current.events + event
+            )
+        } else {
+            current.copy(
+                currentFan = nextStep.fanSetting,
+                currentPower = nextStep.powerSetting,
+                currentStepIndex = nextIndex,
+                events = current.events + event
+            )
+        }
+
+        // Check if newly displayed next step is already overdue upon pressing Next
+        val newNextStep = newState.nextPlannedStep
+        val newNextIndex = newState.nextPlannedStepIndex
+        if (newNextStep != null && newNextIndex != null && newNextIndex != newState.lastAlertedStepIndex) {
+            val scheduledAbs = newState.getScheduledAbsoluteSeconds(newNextStep)
+            if (scheduledAbs != null && newState.totalRoastDurationSeconds >= scheduledAbs) {
+                newState = newState.copy(lastAlertedStepIndex = newNextIndex)
+            }
+        }
+
+        _state.value = newState
+        saveStateToPreferences(newState)
+    }
+
+    fun addObservationNote(noteText: String) {
+        val current = _state.value
+        if (!current.isActive || noteText.isBlank()) return
+        val event = RecordedEventItem(
+            elapsedTimeSeconds = current.totalRoastDurationSeconds,
+            eventType = SessionEventType.NOTE,
+            notes = noteText.trim()
+        )
+        val newState = current.copy(events = current.events + event)
+        _state.value = newState
+        saveStateToPreferences(newState)
+    }
+
+    fun removeEvent(eventId: Long) {
+        val current = _state.value
+        if (!current.isActive) return
+        val removedEvent = current.events.find { it.id == eventId }
+        val updatedEvents = current.events.filterNot { it.id == eventId }
+
+        var fcSec = current.firstCrackSeconds
+        var scSec = current.secondCrackSeconds
+        var coolSec = current.coolingStartSeconds
+
+        if (removedEvent != null) {
+            if (removedEvent.eventType == SessionEventType.FIRST_CRACK) fcSec = null
+            if (removedEvent.eventType == SessionEventType.SECOND_CRACK) scSec = null
+            if (removedEvent.eventType == SessionEventType.COOLING_START) coolSec = null
+        }
+
+        // Recalculate current fan and power settings from remaining event timeline
+        val lastFanEvent = updatedEvents.lastOrNull { it.fanSetting != null }
+        val lastPowerEvent = updatedEvents.lastOrNull { it.powerSetting != null }
+
+        val newFan = lastFanEvent?.fanSetting ?: current.currentFan
+        val newPower = lastPowerEvent?.powerSetting ?: current.currentPower
+
+        val newState = current.copy(
+            currentFan = newFan,
+            currentPower = newPower,
+            events = updatedEvents,
+            firstCrackSeconds = fcSec,
+            secondCrackSeconds = scSec,
+            coolingStartSeconds = coolSec
+        )
+        _state.value = newState
+        saveStateToPreferences(newState)
+    }
+
+    fun setActualRoastLevel(level: RoastLevel) {
+        _state.value = _state.value.copy(actualRoastLevel = level)
+    }
+
+    fun setFinishedWeight(weightGrams: Double?) {
+        _state.value = _state.value.copy(finishedWeightGrams = weightGrams)
+    }
+
+    fun setNotes(notes: String) {
+        _state.value = _state.value.copy(notes = notes)
+    }
+
+    fun clearState() {
+        tickerJob?.cancel()
+        _state.value = ActiveRoastState(isActive = false)
+        scope.launch {
+            preferences.clearActiveState()
+        }
+    }
+
+    private fun saveStateToPreferences(state: ActiveRoastState) {
+        scope.launch {
+            preferences.saveActiveState(state)
+        }
+    }
+}

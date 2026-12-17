@@ -1,0 +1,41 @@
+The Coffee Roaster
+Copyright (c) 2026 verlhum and The Coffee Roaster Contributors
+
+Original application source code and custom coffee-themed vector artwork in this
+repository are licensed under the MIT License (see LICENSE).
+
+This product bundles or depends at runtime on third-party open-source software
+components, each distributed under its respective license terms (see
+THIRD_PARTY_NOTICES.md and META-INF/THIRD_PARTY_NOTICES.txt in binary APK
+distributions for complete license texts):
+
+1. AndroidX, Jetpack Compose, Material 3, Material Icons, Room, DataStore,
+   Navigation, Lifecycle, Activity, Core, SQLite, Startup, ProfileInstaller,
+   Tracing, and Window Libraries
+   Copyright (C) The Android Open Source Project / Google LLC
+   Licensed under the Apache License, Version 2.0.
+
+2. Protocol Buffers (shaded within androidx.datastore:datastore-preferences-external-protobuf)
+   Copyright 2008 Google Inc. All rights reserved.
+   Licensed under the BSD 3-Clause License.
+
+3. Kotlin Standard Library, Kotlinx Coroutines, Kotlinx Serialization Core,
+   Atomicfu, and JetBrains Java Annotations
+   Copyright 2010-2025 JetBrains s.r.o. and Kotlin Programming Language contributors
+   Licensed under the Apache License, Version 2.0.
+
+4. Okio (com.squareup.okio:okio)
+   Copyright 2013 Square, Inc.
+   Licensed under the Apache License, Version 2.0.
+
+5. JSpecify (org.jspecify:jspecify)
+   Copyright 2018-2024 The JSpecify Authors
+   Licensed under the Apache License, Version 2.0.
+
+6. Guava ListenableFuture (com.google.guava:listenablefuture)
+   Copyright (C) The Guava Authors
+   Licensed under the Apache License, Version 2.0.
+
+7. Gradle Wrapper (gradle/wrapper/gradle-wrapper.jar, source repository only)
+   Copyright 2007-present Gradle Inc.
+   Licensed under the Apache License, Version 2.0.

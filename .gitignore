@@ -1,0 +1,57 @@
+# Gradle & Build Artifacts
+.gradle/
+build/
+**/build/
+captures/
+.externalNativeBuild/
+.cxx/
+.kotlin/
+
+# Local & Machine-Specific Configuration
+local.properties
+*.iml
+
+# Android Studio / IntelliJ IDEA Configuration
+.idea/
+
+# Signing Keys, Keystores & Credentials (NEVER COMMIT)
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.der
+*.crt
+keystore.properties
+signing.properties
+credentials.json
+*secret*
+
+# Packaged Binaries
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Private Databases & Local User Backups
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+*.sqlite
+*.sqlite3
+TheCoffeeRoaster-*.json
+*-backup.json
+
+# OS, Editor & Agent Temporary Files
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak
+*.swp
+*.swo
+*~
+.unlazy/
+.unlazy-hook-state.json
+GATES.md
