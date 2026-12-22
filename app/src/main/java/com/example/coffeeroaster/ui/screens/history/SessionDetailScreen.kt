@@ -63,6 +63,7 @@ import com.example.coffeeroaster.data.roast.PlannedStepSnapshot
 import org.json.JSONArray
 import com.example.coffeeroaster.data.model.RoastLevel
 import com.example.coffeeroaster.ui.components.RoastLevelBadge
+import com.example.coffeeroaster.ui.components.RoastLevelSelector
 import com.example.coffeeroaster.ui.viewmodel.SessionDetailViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -551,16 +552,12 @@ fun EditSessionMetadataDialog(
         title = { Text("Edit Session Metadata") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
-                Text("Actual Roast Level", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    for (level in RoastLevel.entries) {
-                        FilterChip(
-                            selected = selectedLevel == level,
-                            onClick = { selectedLevel = level },
-                            label = { Text(level.displayName.split(" ").first()) }
-                        )
-                    }
-                }
+                // Actual Roast Level Picker
+                RoastLevelSelector(
+                    selectedLevel = selectedLevel,
+                    onLevelSelected = { level -> level?.let { selectedLevel = it } },
+                    label = "Actual Roast Level"
+                )
 
                 OutlinedTextField(
                     value = startWeightText,

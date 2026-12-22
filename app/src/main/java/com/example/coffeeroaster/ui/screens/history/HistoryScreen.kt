@@ -50,6 +50,7 @@ import com.example.coffeeroaster.data.model.DataValidator
 import com.example.coffeeroaster.data.model.RoastLevel
 import com.example.coffeeroaster.ui.components.CoffeeJournalVisual
 import com.example.coffeeroaster.ui.components.RoastLevelBadge
+import com.example.coffeeroaster.ui.components.RoastLevelSelector
 import com.example.coffeeroaster.ui.viewmodel.HistoryViewModel
 
 @Composable
@@ -136,18 +137,11 @@ fun HistoryScreen(
                 }
 
                 // Roast level filter chips
-                for (level in RoastLevel.entries) {
-                    val isSelected = uiState.selectedRoastFilter == level
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = { viewModel.setRoastFilter(if (isSelected) null else level) },
-                        label = { Text(level.displayName) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    )
-                }
+                RoastLevelSelector(
+                    selectedLevel = uiState.selectedRoastFilter,
+                    onLevelSelected = { level -> viewModel.setRoastFilter(level) },
+                    allowDeselection = true
+                )
             }
         }
 

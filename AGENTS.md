@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-**The Coffee Roaster** (`applicationId = "com.verlhum.coffeeroaster"`, `v1.0.0`, `versionCode = 10`) is a native, 100% offline Android application serving as a coffee roasting journal and live visual roasting guide specifically tailored for home roasters using the **Fresh Roast SR800** coffee roaster.
+**The Coffee Roaster** (`applicationId = "com.verlhum.coffeeroaster"`, `v1.0.1`, `versionCode = 11`) is a native, 100% offline Android application serving as a coffee roasting journal and live visual roasting guide specifically tailored for home roasters using the **Fresh Roast SR800** coffee roaster.
 
 > **Scope Boundary**: The application is an **offline roasting guide and journal**, NOT an automated roaster controller. It has zero network permissions, zero hardware/sensor connectivity, and uses **visual-only** live step alerts.
 
@@ -154,11 +154,12 @@ Supported `RoastLevel` badges: `LIGHT` (`#D2B48C`), `MEDIUM_LIGHT` (`#B8860B`), 
 
 ---
 
-## Verification & Release Status (`v1.0.0`)
+## Verification & Release Status (`v1.0.1`)
 
 ### Verified Functionality
 - **Automated Unit & Robolectric Suite (`app/src/test/`)**:
   - Domain model & `DataValidator` boundary checks (fan/power 1–9, ratings 1–5, weight loss %, days since roast, development duration, DTR %).
+  - Shared `@Composable fun RoastLevelSelector`: Single-line non-wrapping labels (`singleLine = true`, `softWrap = false`), horizontal scrollability (`horizontalScroll`), and automatic scroll animation bringing selected roast level into view upon opening.
   - Room CRUD, chronological step sorting, profile duplication, and historical session immutability across bean/profile edits and deletions.
   - File-backed SQLite persistence across database close/reopen cycles.
   - Non-destructive Room migrations (`v1 -> v2 -> v3` and `v2 -> v3`) preserving all existing rows across all 6 tables.

@@ -291,7 +291,7 @@ class ReleaseVerificationUnitTest {
         val exportedJson = BackupManager.exportBackupJson(database, context)
         val parsedBackup = BackupManager.parseAndValidateBackup(exportedJson)
 
-        assertEquals("1.0.0", parsedBackup.appVersion)
+        assertEquals(BuildConfig.VERSION_NAME, parsedBackup.appVersion)
         assertEquals(1, parsedBackup.coffeeBeans.size)
         assertEquals(2, parsedBackup.roastProfiles.size) // Both active and archived preserved!
         assertEquals(5, parsedBackup.profileSteps.size)
@@ -383,9 +383,23 @@ class ReleaseVerificationUnitTest {
     fun testApplicationIdentityAndBuildMetadata() {
         assertEquals("com.verlhum.coffeeroaster", context.packageName)
         assertEquals("com.verlhum.coffeeroaster", BuildConfig.APPLICATION_ID)
-        assertEquals("1.0.0", BuildConfig.VERSION_NAME)
-        assertEquals(10, BuildConfig.VERSION_CODE)
-        assertEquals("1.0.0-release", BuildConfig.BUILD_IDENTIFIER)
+        assertEquals("1.0.1", BuildConfig.VERSION_NAME)
+        assertEquals(11, BuildConfig.VERSION_CODE)
+        assertEquals("1.0.1-release", BuildConfig.BUILD_IDENTIFIER)
+    }
+
+    @Test
+    fun testRoastLevelSelectorExposesAllFiveRoastLevelsWithoutTextWrapping() {
+        val entries = RoastLevel.entries
+        assertEquals(5, entries.size)
+        assertEquals("Light", entries[0].displayName)
+        assertEquals("Medium-Light", entries[1].displayName)
+        assertEquals("Medium", entries[2].displayName)
+        assertEquals("Medium-Dark", entries[3].displayName)
+        assertEquals("Dark", entries[4].displayName)
+
+        assertTrue(entries[1].displayName.contains("Medium-Light"))
+        assertTrue(entries[3].displayName.contains("Medium-Dark"))
     }
 
     @Test

@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.horizontalScroll
 import com.example.coffeeroaster.data.model.RoastLevel
 import com.example.coffeeroaster.data.model.StepTimingReference
+import com.example.coffeeroaster.ui.components.RoastLevelSelector
 import com.example.coffeeroaster.ui.viewmodel.ProfileEditViewModel
 import com.example.coffeeroaster.ui.viewmodel.ProfileStepUiModel
 
@@ -202,23 +203,11 @@ fun ProfileEditScreen(
             )
 
             // Target Roast Level Picker
-            Text(
-                text = "Target Roast Level",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold
+            RoastLevelSelector(
+                selectedLevel = uiState.targetRoastLevel,
+                onLevelSelected = { level -> level?.let { viewModel.onTargetRoastLevelChange(it) } },
+                label = "Target Roast Level"
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                for (level in RoastLevel.entries) {
-                    FilterChip(
-                        selected = uiState.targetRoastLevel == level,
-                        onClick = { viewModel.onTargetRoastLevelChange(level) },
-                        label = { Text(level.displayName.split(" ").first()) }
-                    )
-                }
-            }
 
             OutlinedTextField(
                 value = uiState.startWeightGramsString,

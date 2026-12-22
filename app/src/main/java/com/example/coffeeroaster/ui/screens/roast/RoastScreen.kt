@@ -73,6 +73,7 @@ import com.example.coffeeroaster.data.roast.PlannedStepSnapshot
 import com.example.coffeeroaster.data.roast.RecordedEventItem
 import com.example.coffeeroaster.ui.components.CoffeeRoasterVisual
 import com.example.coffeeroaster.ui.components.RoastLevelBadge
+import com.example.coffeeroaster.ui.components.RoastLevelSelector
 import com.example.coffeeroaster.ui.viewmodel.PreRoastSetupState
 import com.example.coffeeroaster.ui.viewmodel.RoastViewModel
 
@@ -1015,21 +1016,11 @@ fun RoastCompletionDialog(
                 }
 
                 // Actual Roast Level Picker
-                Text("Actual Roast Level", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    RoastLevel.entries.forEach { level ->
-                        FilterChip(
-                            selected = selectedLevel == level,
-                            onClick = { selectedLevel = level },
-                            label = { Text(level.displayName.split(" ").first()) }
-                        )
-                    }
-                }
+                RoastLevelSelector(
+                    selectedLevel = selectedLevel,
+                    onLevelSelected = { level -> level?.let { selectedLevel = it } },
+                    label = "Actual Roast Level"
+                )
 
                 // Finished Weight
                 OutlinedTextField(

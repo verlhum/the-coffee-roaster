@@ -4,6 +4,16 @@ All notable changes to **The Coffee Roaster** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-16 — Focused UI Bug Fix Release
+
+Maintenance bug fix release (`versionName = "1.0.1"`, `versionCode = 11`, `BUILD_IDENTIFIER = "1.0.1-release"`).
+
+### Fixed
+- **Roast Level Selector Layout & Accessibility**:
+  - Resolved physical device layout defect where compound roast level labels (e.g. `Medium-Dark`) wrapped mid-word or pushed `Dark` off-screen on narrow displays and increased font sizes.
+  - Implemented shared `@Composable fun RoastLevelSelector`: a single-line, horizontally scrollable choice component (`singleLine = true`, `maxLines = 1`, `softWrap = false`) with smooth animated auto-scrolling to bring the selected roast level into view upon opening.
+  - Refactored all roast level selectors across Profile Editor (`ProfileEditScreen`), Session Completion (`RoastScreen`), Session Metadata Editor (`SessionDetailScreen`), Bean Library (`BeanLibraryScreen`), and Session History (`HistoryScreen`).
+
 ## [1.0.0] - 2026-12-16 — Initial Public Release
 
 Initial public open-source release of **The Coffee Roaster** (`applicationId = "com.verlhum.coffeeroaster"`, `versionName = "1.0.0"`, `versionCode = 10`, `BUILD_IDENTIFIER = "1.0.0-release"`).

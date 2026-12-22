@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.example.coffeeroaster.data.database.entity.CoffeeBeanEntity
 import com.example.coffeeroaster.data.model.RoastLevel
 import com.example.coffeeroaster.ui.components.CoffeeBeanVisual
+import com.example.coffeeroaster.ui.components.RoastLevelSelector
 import com.example.coffeeroaster.ui.viewmodel.BeanLibraryViewModel
 
 @Composable
@@ -155,20 +156,11 @@ fun BeanLibraryScreen(
                         )
                     )
 
-                    RoastLevel.entries.forEach { level ->
-                        val isSelected = uiState.selectedRoastFilter == level
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = {
-                                viewModel.setRoastFilter(if (isSelected) null else level)
-                            },
-                            label = { Text(level.displayName) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        )
-                    }
+                    RoastLevelSelector(
+                        selectedLevel = uiState.selectedRoastFilter,
+                        onLevelSelected = { level -> viewModel.setRoastFilter(level) },
+                        allowDeselection = true
+                    )
                 }
             }
 
