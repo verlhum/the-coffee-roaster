@@ -383,9 +383,9 @@ class ReleaseVerificationUnitTest {
     fun testApplicationIdentityAndBuildMetadata() {
         assertEquals("com.verlhum.coffeeroaster", context.packageName)
         assertEquals("com.verlhum.coffeeroaster", BuildConfig.APPLICATION_ID)
-        assertEquals("1.0.1", BuildConfig.VERSION_NAME)
-        assertEquals(11, BuildConfig.VERSION_CODE)
-        assertEquals("1.0.1-release", BuildConfig.BUILD_IDENTIFIER)
+        assertEquals("1.1.0", BuildConfig.VERSION_NAME)
+        assertEquals(12, BuildConfig.VERSION_CODE)
+        assertEquals("1.1.0-release", BuildConfig.BUILD_IDENTIFIER)
     }
 
     @Test

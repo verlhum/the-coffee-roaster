@@ -29,24 +29,29 @@
   - Search and filter your bean collection by roast level or favorite status.
   - Note: Designed strictly as a bean reference journal (does not track green bean inventory/stock weights).
 - **Reusable Roast Profiles & Timeline Editor**
-  - Build chronological `MM:SS` roasting timelines using SR800 **Fan (1–9)** and **Power (1–9)** settings, step instructions, and optional cooling steps.
-  - Enforces a mandatory `00:00` initial charge step and prevents duplicate timestamps.
+  - Build `MM:SS` roasting timelines using SR800 **Fan (1–9)** and **Power (1–9)** settings, step instructions, and optional cooling steps.
+  - **Dropdown step entry**: Minutes (`0`–`20`), Seconds (`0`–`55` in 5-second increments), Fan (`1`–`9`), and Power (`1`–`9`). Existing steps saved at other times (e.g. `02:17` or `25:00`) are preserved exactly and stay selectable — never silently rounded.
+  - **After First Crack steps**: Each step has an **After First Crack** toggle. Off = time from roast start; On = time from the moment you record 1st Crack (`1st Crack +00:00` means "adjust immediately at first crack"). Cooling steps can be first-crack-relative too, and cooling steps hide the fan/power inputs.
+  - Roast-start steps are listed before first-crack-relative steps, each group in chronological order. A Roast Start `00:00` step is required; duplicate times are rejected within a group but allowed across groups (e.g. `02:00` and `1st Crack +02:00`).
+  - **Add Step** pre-fills the previous step's fan, power, time, and timing reference (cooling off, instructions blank); turning on **After First Crack** for a profile's first first-crack step resets the time to `00:00`.
   - Duplicate profiles independently, mark favorites, or archive retired profiles without losing historical data.
 - **Live Guided & Manual Roasting Modes**
   - **Direct Prepared Launch**: Tapping **Start Roast** on a profile opens a prepared session at `00:00` with your bean, target roast level, charge weight, and initial fan/power ready—timing only begins when you tap **Start Timer**.
   - **56sp Monotonic Timer & Wake Lock**: Uses `SystemClock.elapsedRealtime()` for drift-free timing and keeps the screen awake (`FLAG_KEEP_SCREEN_ON`) while active.
   - **Visual-Only 3-Cycle Surface Flash**: When a scheduled step becomes due (or when confirming a step reveals an already-overdue next step), the root screen background and card surfaces synchronously flash muted red (`#EF9A9A`, 400ms ON / 400ms OFF × 3 cycles) and transition to a high-contrast overdue warning badge (`+MM:SS OVERDUE`). Respects Android reduced-motion (`ANIMATOR_DURATION_SCALE`) accessibility settings.
   - **Explicit Manual Step Confirmation**: Steps never auto-advance or auto-skip; each tap on **Next** confirms one step and logs the actual timestamp and fan/power adjustment.
-  - **First Crack Development Time Counter**: Recording **1st Crack** ends guided profile prompts (leaving any unconfirmed later steps marked uncompleted rather than falsely confirmed) and switches the primary 56sp timer to **Development Time** (`00:00` counting upward) while showing total roast duration below.
+  - **First Crack Development Time Counter**: Recording **1st Crack** switches the primary 56sp timer to **Development Time** (`00:00` counting upward) while showing total roast duration below. Any roast-start steps not yet confirmed are left **uncompleted** (never falsely confirmed).
+  - **Guided Development Steps**: When all roast-start steps are confirmed, the guide shows **Waiting for First Crack**. Recording **1st Crack** immediately moves guidance to the profile's first-crack-relative steps: countdowns, due/overdue badges, and the 3-cycle flash are anchored to the *actual* first crack time, a `1st Crack +00:00` step is shown at once, and every adjustment still requires an explicit **Next**. Steps are never auto-confirmed or skipped, and cooling never starts on elapsed time alone. Confirming a cooling step starts the cooling timer and freezes roast and development durations. Profiles without first-crack-relative steps behave exactly as before (guidance ends at 1st Crack).
   - **Second Crack & Cooling Phase**: Recording **2nd Crack** logs the milestone without resetting Development Time. Tapping **Begin Cooling** freezes total roast and development durations, switches reference settings to `Fan 9 / Power 1`, and starts a dedicated cooling timer.
   - **Manual Roasting Mode**: Run unscripted roasts with large `-` / `+` SR800 Fan (1–9) and Power (1–9) touch controls, milestone buttons, observation notes, and accidental-event undo.
   - **Interruption Recovery**: Incrementally persists live session state to local DataStore Preferences and runs an ongoing silent foreground status notification so switching apps or transient process recreation does not lose an active roast.
 - **Session History, Planned vs. Actual Comparison & Tasting Notes**
   - Reverse-chronological roast log with search (bean, supplier, profile) and filters.
   - **Calculated Roast Metrics**: Automatic Weight Loss %, Development Duration, and Development Time Ratio (DTR %).
-  - **Immutable Historical Snapshots**: Editing or deleting a bean or profile never alters past roast sessions or their **Planned vs. Actual Profile Execution** comparison table.
+  - **Immutable Historical Snapshots**: Editing or deleting a bean or profile never alters past roast sessions or their **Planned vs. Actual Profile Execution** comparison table (snapshots include each step's timing reference).
+  - **Planned vs. Actual**: Actual confirmation times are recorded from roast start; development steps are compared against the session's actual first crack time. Steps are shown as confirmed (early / on time / late) or uncompleted, including roast-start steps skipped because first crack came early.
   - **Tasting & Cupping Log**: Attach multiple dated tasting notes with optional 1–5 star ratings, automatic days-since-roast calculation, and mean aggregate session rating.
-  - **Save Session as Profile**: Convert any recorded manual or guided session's actual fan/power timeline into a new editable draft profile.
+  - **Save Session as Profile**: Convert any recorded manual or guided session's actual fan/power timeline into a new editable draft profile. Adjustments made after a recorded 1st Crack become first-crack-relative steps; actual times are kept exactly and no missing settings are invented.
 - **100% Local JSON Backup & Restore**
   - Export full database snapshots (`TheCoffeeRoaster-YYYY-MM-DD-HHmmss.json`) and restore them via Android's Storage Access Framework (`SAF`) with pre-restore schema/foreign-key validation, record-count preview, overwrite confirmation, and transactional rollback protection.
 
@@ -85,12 +90,16 @@ The application data model and controls are tailored specifically to the **Fresh
 - **Android 8.0 (Oreo / API Level 26)** or newer.
 
 ### Installing from GitHub Releases
-1. Download the signed release APK (`TheCoffeeRoaster-v1.0.0.apk`) and its checksum file (`TheCoffeeRoaster-v1.0.0.apk.sha256`) from the repository's **Releases** page.
+1. Download the signed release APK (`TheCoffeeRoaster-v1.1.0.apk`) and its checksum file (`TheCoffeeRoaster-v1.1.0.apk.sha256`) from the repository's **Releases** page.
 2. *(Recommended)* Verify the SHA-256 checksum before installing:
    ```bash
-   sha256sum -c TheCoffeeRoaster-v1.0.0.apk.sha256
+   sha256sum -c TheCoffeeRoaster-v1.1.0.apk.sha256
    ```
 3. Transfer the APK to your Android device and open it (granting *"Install unknown apps"* permission if prompted).
+
+### Upgrading from v1.0.x
+
+`v1.1.0` installs directly over a signed `v1.0.0`/`v1.0.1` release (same application ID and signing key). The database stays at schema version 3 (the existing `timing_reference` column is reused), so all beans, profiles (including archived), sessions, and tasting notes are kept, and Format v1 backups remain compatible in both directions. Existing profiles keep their exact step times.
 
 ### Migrating Data from a Prior Debug Build to the Signed Release APK (`com.verlhum.coffeeroaster`)
 
@@ -112,12 +121,19 @@ Backup JSON files (`formatVersion = 1`) are application-ID-independent and fully
 ## 📖 Usage Guide
 
 1. **Add a Green Bean**: Open the **Beans** tab, tap **+**, and enter the bean's Name and Brand/Supplier (plus optional origin, process, and notes).
-2. **Create a Roast Profile**: Open a bean from your library and tap **Add Profile**. Set a target roast level, optional charge weight (e.g., `225g`), and timeline steps starting from `00:00` (e.g., `00:00 Fan 9 / Power 5`, `02:00 Fan 8 / Power 7`, etc.).
+2. **Create a Roast Profile**: Open a bean from your library and tap **Add Profile**. Set a target roast level, optional charge weight (e.g., `225g`), and timeline steps starting from `00:00`. Example:
+
+   | Before First Crack | After First Crack (toggle on) |
+   | :--- | :--- |
+   | `00:00` Fan 9 / Power 4 | `+00:00` Fan 6 / Power 7 |
+   | `02:00` Fan 9 / Power 6 | `+01:00` Fan 6 / Power 6 |
+   | `03:30` Fan 8 / Power 7 | `+02:00` Cooling — *"Acceptable cooling range: 1:45–2:15 after first crack."* |
+   | `05:00` Fan 7 / Power 8 | |
 3. **Run a Roast**:
    - **Guided**: On the Bean Detail screen, tap **Start Roast** on any profile to load the prepared `00:00` screen. Dial your initial settings on the SR800 and tap **Start Timer** when charging/starting the roaster. When the screen flashes red (`#EF9A9A`) at a scheduled step, apply the setting on your SR800 and tap **Next**.
    - **Manual**: Tap **Start Manual Roast (No Profile)** on a Bean Detail screen (or use the **Roast** tab launcher) and log live Fan/Power adjustments with `-` / `+`.
 4. **Track First Crack, Cooling & Completion**:
-   - Tap **1st Crack** as audible first crack begins—guided step alerts stop and the main clock switches to **Development Time** (`00:00` upward).
+   - Tap **1st Crack** as audible first crack begins—the main clock switches to **Development Time** (`00:00` upward). If the profile has After First Crack steps, the guide jumps straight to them (timed from your actual first crack); apply each on the SR800 and tap **Next**. Otherwise guided step alerts stop.
    - Tap **Begin Cooling** when entering the SR800 cooling cycle; roast and development times freeze while cooling duration counts upward.
    - Tap **Finish & Save Roast** once cooling is complete, enter your finished bean weight, actual roast level, and roast notes, and save.
 5. **Log Cupping Notes & Convert Profiles**:
@@ -196,11 +212,11 @@ Never store keystores or passwords inside the repository. Keep your `.jks` keyst
    apksigner sign \
      --ks ~/keys/coffeeroaster-release.jks \
      --ks-key-alias coffeeroaster \
-     --out TheCoffeeRoaster-v1.0.0.apk \
+     --out TheCoffeeRoaster-v1.1.0.apk \
      app/build/outputs/apk/release/app-release-aligned.apk
 
-   apksigner verify --verbose --print-certs TheCoffeeRoaster-v1.0.0.apk
-   sha256sum TheCoffeeRoaster-v1.0.0.apk > TheCoffeeRoaster-v1.0.0.apk.sha256
+   apksigner verify --verbose --print-certs TheCoffeeRoaster-v1.1.0.apk
+   sha256sum TheCoffeeRoaster-v1.1.0.apk > TheCoffeeRoaster-v1.1.0.apk.sha256
    ```
 
 ---

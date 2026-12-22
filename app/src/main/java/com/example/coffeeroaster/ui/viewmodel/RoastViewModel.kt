@@ -12,7 +12,10 @@ import com.example.coffeeroaster.data.model.RoastLevel
 import com.example.coffeeroaster.data.repository.CoffeeRoasterRepository
 import com.example.coffeeroaster.data.roast.ActiveRoastManager
 import com.example.coffeeroaster.data.roast.ActiveRoastState
+import com.example.coffeeroaster.data.database.entity.ProfileStepEntity
+import com.example.coffeeroaster.data.model.StepTimingReference
 import com.example.coffeeroaster.data.roast.PlannedStepSnapshot
+import com.example.coffeeroaster.data.roast.PlannedStepsJson
 import com.example.coffeeroaster.service.ActiveRoastService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -21,9 +24,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-
-import org.json.JSONArray
-import org.json.JSONObject
 
 data class PreRoastSetupState(
     val showDialog: Boolean = false,
@@ -97,7 +97,7 @@ class RoastViewModel(
 
             // Look up initial fan & power from profile step at 00:00
             val profileWithSteps = if (profile != null) repository.getProfileWithSteps(profile.id).firstOrNull() else null
-            val initialStep = profileWithSteps?.steps?.find { it.elapsedTimeSeconds == 0 }
+            val initialStep = profileWithSteps?.steps?.let { initialStepOf(it) }
 
             _preRoastState.value = PreRoastSetupState(
                 showDialog = true,
@@ -167,15 +167,7 @@ class RoastViewModel(
             val profile = preState.selectedProfile
             val profileWithSteps = if (profile != null) repository.getProfileWithSteps(profile.id).firstOrNull() else null
 
-            val plannedSnapshots = profileWithSteps?.steps?.map { st ->
-                PlannedStepSnapshot(
-                    elapsedTimeSeconds = st.elapsedTimeSeconds,
-                    fanSetting = st.fanSetting,
-                    powerSetting = st.powerSetting,
-                    instructions = st.instructions,
-                    isCooling = st.isCooling
-                )
-            } ?: emptyList()
+            val plannedSnapshots = profileWithSteps?.steps?.let { toPlannedSnapshots(it) } ?: emptyList()
 
             activeRoastManager.prepareRoast(
                 beanId = bean.id,
@@ -200,19 +192,11 @@ class RoastViewModel(
             val profileWithSteps = repository.getProfileWithStepsDirect(profileId) ?: return@launch
             val profile = profileWithSteps.profile
 
-            val initialStep = profileWithSteps.steps.find { it.elapsedTimeSeconds == 0 }
+            val initialStep = initialStepOf(profileWithSteps.steps)
             val initialFan = initialStep?.fanSetting ?: 9
             val initialPower = initialStep?.powerSetting ?: 5
 
-            val plannedSnapshots = profileWithSteps.steps.map { st ->
-                PlannedStepSnapshot(
-                    elapsedTimeSeconds = st.elapsedTimeSeconds,
-                    fanSetting = st.fanSetting,
-                    powerSetting = st.powerSetting,
-                    instructions = st.instructions,
-                    isCooling = st.isCooling
-                )
-            }
+            val plannedSnapshots = toPlannedSnapshots(profileWithSteps.steps)
 
             activeRoastManager.prepareRoast(
                 beanId = bean.id,
@@ -295,7 +279,7 @@ class RoastViewModel(
             )
             repository.updateSessionMetadata(updatedSession)
         } else {
-            val plannedJson = serializePlannedStepsToJson(state.plannedSteps)
+            val plannedJson = PlannedStepsJson.serialize(state.plannedSteps)
             val sessionEntity = RoastSessionEntity(
                 beanId = if (state.beanId > 0) state.beanId else null,
                 sourceProfileId = state.profileId,
@@ -337,19 +321,22 @@ class RoastViewModel(
         ActiveRoastService.stopService(appContext)
     }
 
-    private fun serializePlannedStepsToJson(steps: List<PlannedStepSnapshot>): String? {
-        if (steps.isEmpty()) return null
-        val arr = JSONArray()
-        steps.forEach { st ->
-            arr.put(JSONObject().apply {
-                put("elapsedTimeSeconds", st.elapsedTimeSeconds)
-                put("fanSetting", st.fanSetting)
-                put("powerSetting", st.powerSetting)
-                put("instructions", st.instructions ?: JSONObject.NULL)
-                put("isCooling", st.isCooling)
-                put("timingReference", st.timingReference.name)
-            })
-        }
-        return arr.toString()
+    companion object {
+        /** The required Roast Start 00:00 step supplies the prepared initial fan & power. */
+        fun initialStepOf(steps: List<ProfileStepEntity>): ProfileStepEntity? =
+            steps.firstOrNull { it.timingReference == StepTimingReference.ROAST_START && it.elapsedTimeSeconds == 0 }
+
+        /** Immutable planned snapshot of a profile's steps, including each step's timing reference. */
+        fun toPlannedSnapshots(steps: List<ProfileStepEntity>): List<PlannedStepSnapshot> =
+            steps.map { st ->
+                PlannedStepSnapshot(
+                    elapsedTimeSeconds = st.elapsedTimeSeconds,
+                    fanSetting = st.fanSetting,
+                    powerSetting = st.powerSetting,
+                    instructions = st.instructions,
+                    isCooling = st.isCooling,
+                    timingReference = st.timingReference
+                )
+            }
     }
 }

@@ -104,18 +104,44 @@ data class ActiveRoastState(
     val currentStep: PlannedStepSnapshot?
         get() = plannedSteps.getOrNull(currentStepIndex)
 
-    val nextPlannedStep: PlannedStepSnapshot?
-        get() {
-            if (isCooling || plannedSteps.isEmpty() || firstCrackSeconds != null) return null
-            return plannedSteps.getOrNull(currentStepIndex + 1)
-        }
+    /** True when the planned profile contains steps timed relative to 1st (or 2nd) crack. */
+    val hasCrackRelativeSteps: Boolean
+        get() = plannedSteps.any { it.timingReference != StepTimingReference.ROAST_START }
 
+    /**
+     * Index of the next step awaiting an explicit Next confirmation.
+     *
+     * - Before 1st Crack: only the immediately following Roast Start step. When all
+     *   Roast Start steps are confirmed, this is null ("Waiting for First Crack").
+     * - After 1st Crack: the first crack-relative step after the current one. Any Roast
+     *   Start steps still unconfirmed are skipped and stay uncompleted. Profiles without
+     *   crack-relative steps therefore end guided progression at 1st Crack, as before.
+     * - During cooling: null.
+     */
     val nextPlannedStepIndex: Int?
         get() {
-            if (isCooling || plannedSteps.isEmpty() || firstCrackSeconds != null) return null
-            val nextIdx = currentStepIndex + 1
-            return if (nextIdx < plannedSteps.size) nextIdx else null
+            if (isCooling || plannedSteps.isEmpty()) return null
+            val start = currentStepIndex + 1
+            if (start >= plannedSteps.size) return null
+            return if (firstCrackSeconds == null) {
+                if (plannedSteps[start].timingReference == StepTimingReference.ROAST_START) start else null
+            } else {
+                (start until plannedSteps.size).firstOrNull {
+                    plannedSteps[it].timingReference != StepTimingReference.ROAST_START
+                }
+            }
         }
+
+    val nextPlannedStep: PlannedStepSnapshot?
+        get() = nextPlannedStepIndex?.let { plannedSteps.getOrNull(it) }
+
+    /** Guided roast where every Roast Start step is confirmed and 1st Crack has not been recorded yet. */
+    val isWaitingForFirstCrack: Boolean
+        get() = isGuided && !isCooling && firstCrackSeconds == null && nextPlannedStepIndex == null
+
+    /** True after 1st Crack while a first-crack-relative (development) step awaits confirmation. */
+    val isDevelopmentStepPending: Boolean
+        get() = firstCrackSeconds != null && nextPlannedStep?.timingReference == StepTimingReference.FIRST_CRACK
 
     fun getScheduledAbsoluteSeconds(step: PlannedStepSnapshot): Int? {
         return when (step.timingReference) {

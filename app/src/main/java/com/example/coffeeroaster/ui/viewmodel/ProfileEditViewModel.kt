@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.coffeeroaster.data.database.entity.ProfileStepEntity
 import com.example.coffeeroaster.data.database.entity.RoastProfileEntity
 import com.example.coffeeroaster.data.model.DataValidator
+import com.example.coffeeroaster.data.model.ProfileTimeline
 import com.example.coffeeroaster.data.model.RoastLevel
 import com.example.coffeeroaster.data.repository.CoffeeRoasterRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +27,62 @@ data class ProfileStepUiModel(
     val timingReference: StepTimingReference = StepTimingReference.ROAST_START
 ) {
     val totalSeconds: Int get() = minutes * 60 + seconds
+
+    val isAfterFirstCrack: Boolean get() = timingReference != StepTimingReference.ROAST_START
+
+    val isInitialStep: Boolean get() = timingReference == StepTimingReference.ROAST_START && totalSeconds == 0
+
+    val formattedTime: String get() = ProfileTimeline.formatStepTime(timingReference, totalSeconds)
+}
+
+/** Sorts editor steps into timeline order: Roast Start group, then 1st Crack group; chronological within each. */
+fun List<ProfileStepUiModel>.sortedTimeline(): List<ProfileStepUiModel> =
+    ProfileTimeline.sorted(this, { it.timingReference }, { it.totalSeconds })
+
+/**
+ * Pure rules for the Add/Edit Step dialog defaults.
+ */
+object StepDraftRules {
+
+    /**
+     * A new step inherits the previous (last) timeline step's fan, power, time and timing
+     * reference, with cooling off and blank instructions. A cooling step's stored fan/power
+     * (9/1) are placeholders, so fan/power come from the last non-cooling step when available.
+     */
+    fun newStepDraft(steps: List<ProfileStepUiModel>): ProfileStepUiModel {
+        val ordered = steps.sortedTimeline()
+        val previous = ordered.lastOrNull()
+            ?: return ProfileStepUiModel(minutes = 0, seconds = 0, fanSetting = 9, powerSetting = 5)
+        val settingsSource = ordered.lastOrNull { !it.isCooling } ?: previous
+        return ProfileStepUiModel(
+            id = 0,
+            minutes = previous.minutes,
+            seconds = previous.seconds,
+            fanSetting = settingsSource.fanSetting,
+            powerSetting = settingsSource.powerSetting,
+            instructions = "",
+            isCooling = false,
+            timingReference = previous.timingReference
+        )
+    }
+
+    /** True if any step other than [excludingIndex] is timed after first crack. */
+    fun hasFirstCrackSteps(steps: List<ProfileStepUiModel>, excludingIndex: Int?): Boolean =
+        steps.withIndex().any { (i, st) -> i != excludingIndex && st.isAfterFirstCrack }
+
+    /**
+     * Time to show after toggling "After First Crack". Switching ON for the profile's first
+     * first-crack-relative step resets the time to 00:00 (an adjustment immediately at 1st crack);
+     * otherwise the current time is kept.
+     */
+    fun timeAfterFirstCrackToggle(
+        enabled: Boolean,
+        currentMinutes: Int,
+        currentSeconds: Int,
+        steps: List<ProfileStepUiModel>,
+        editingIndex: Int?
+    ): Pair<Int, Int> =
+        if (enabled && !hasFirstCrackSteps(steps, editingIndex)) 0 to 0 else currentMinutes to currentSeconds
 }
 
 data class ProfileEditUiState(
@@ -46,18 +103,22 @@ data class ProfileEditUiState(
     val isDirty: Boolean
         get() = name.isNotBlank() || startWeightGramsString.isNotBlank() || notes.isNotBlank() || steps.size > 1
 
-    val plannedDurationSeconds: Int
+    /** Step that defines the planned duration: the cooling step, otherwise the last timeline step. */
+    val plannedDurationStep: ProfileStepUiModel?
         get() {
-            val coolingStep = steps.find { it.isCooling }
-            return coolingStep?.totalSeconds ?: steps.maxOfOrNull { it.totalSeconds } ?: 0
+            val ordered = steps.sortedTimeline()
+            return ordered.firstOrNull { it.isCooling } ?: ordered.lastOrNull()
         }
 
+    /** Planned duration in seconds, relative to [plannedDurationStep]'s timing reference. */
+    val plannedDurationSeconds: Int
+        get() = plannedDurationStep?.totalSeconds ?: 0
+
+    /** E.g. `09:30`, or `1st Crack +02:00` when the duration depends on the actual first crack time. */
     val formattedPlannedDuration: String
         get() {
-            val totalSec = plannedDurationSeconds
-            val min = totalSec / 60
-            val sec = totalSec % 60
-            return String.format("%02d:%02d", min, sec)
+            val step = plannedDurationStep ?: return ProfileTimeline.formatClock(0)
+            return ProfileTimeline.formatStepTime(step.timingReference, step.totalSeconds)
         }
 }
 
@@ -86,7 +147,7 @@ class ProfileEditViewModel(
                     isCooling = step.isCooling,
                     timingReference = step.timingReference
                 )
-            }.sortedWith(compareBy({ it.timingReference.ordinal }, { it.totalSeconds }))
+            }.sortedTimeline()
 
             _uiState.value = ProfileEditUiState(
                 id = profile.id,
@@ -136,6 +197,11 @@ class ProfileEditViewModel(
     ): Boolean {
         val totalSec = minutes * 60 + seconds
 
+        if (minutes < 0 || seconds !in 0..59) {
+            _uiState.value = _uiState.value.copy(errorMessage = "Step time must be a valid MM:SS value.")
+            return false
+        }
+
         // Validate fan & power
         if (!isCooling) {
             if (fan !in 1..9 || power !in 1..9) {
@@ -146,13 +212,24 @@ class ProfileEditViewModel(
 
         val currentSteps = _uiState.value.steps.toMutableList()
 
+        // The required Roast Start 00:00 step cannot be moved away unless another one exists.
+        val editedStep = stepIndex?.let { currentSteps.getOrNull(it) }
+        val staysInitial = timingReference == StepTimingReference.ROAST_START && totalSec == 0
+        if (editedStep != null && editedStep.isInitialStep && !staysInitial &&
+            currentSteps.count { it.isInitialStep } == 1
+        ) {
+            _uiState.value = _uiState.value.copy(errorMessage = "An initial step at Roast Start 00:00 is required.")
+            return false
+        }
+
         // Check duplicate timestamp within the same timing reference
+        // (identical timestamps across different timing references are allowed)
         val existingIndexWithSameTime = currentSteps.indexOfFirst {
             it.timingReference == timingReference && it.totalSeconds == totalSec
         }
         if (existingIndexWithSameTime != -1 && existingIndexWithSameTime != stepIndex) {
-            val formattedTime = String.format("%02d:%02d", minutes, seconds)
-            _uiState.value = _uiState.value.copy(errorMessage = "A step already exists at $formattedTime within ${timingReference.displayName}.")
+            val formattedTime = ProfileTimeline.formatStepTime(timingReference, totalSec)
+            _uiState.value = _uiState.value.copy(errorMessage = "A step already exists at $formattedTime.")
             return false
         }
 
@@ -173,10 +250,17 @@ class ProfileEditViewModel(
             currentSteps.add(newStep)
         }
 
-        val sorted = currentSteps.sortedWith(compareBy({ it.timingReference.ordinal }, { it.totalSeconds }))
+        val sorted = currentSteps.sortedTimeline()
         _uiState.value = _uiState.value.copy(steps = sorted, errorMessage = null)
         return true
     }
+
+    fun clearError() {
+        _uiState.value = _uiState.value.copy(errorMessage = null)
+    }
+
+    /** Defaults for a new step (see [StepDraftRules.newStepDraft]). */
+    fun newStepDraft(): ProfileStepUiModel = StepDraftRules.newStepDraft(_uiState.value.steps)
 
     fun removeStep(index: Int) {
         val currentSteps = _uiState.value.steps.toMutableList()
@@ -225,7 +309,7 @@ class ProfileEditViewModel(
                 updatedAt = System.currentTimeMillis()
             )
 
-            val stepEntities = state.steps.sortedWith(compareBy({ it.timingReference.ordinal }, { it.totalSeconds })).map { step ->
+            val stepEntities = state.steps.sortedTimeline().map { step ->
                 ProfileStepEntity(
                     id = step.id,
                     profileId = state.id,

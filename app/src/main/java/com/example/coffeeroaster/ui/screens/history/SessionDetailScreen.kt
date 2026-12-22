@@ -59,8 +59,9 @@ import com.example.coffeeroaster.data.database.entity.TastingNoteEntity
 import com.example.coffeeroaster.data.database.relation.SessionWithEventsAndNotes
 import com.example.coffeeroaster.data.model.DataValidator
 import com.example.coffeeroaster.data.model.StepTimingReference
-import com.example.coffeeroaster.data.roast.PlannedStepSnapshot
-import org.json.JSONArray
+import com.example.coffeeroaster.data.model.PlannedVsActualCalculator
+import com.example.coffeeroaster.data.model.ProfileTimeline
+import com.example.coffeeroaster.data.roast.PlannedStepsJson
 import com.example.coffeeroaster.data.model.RoastLevel
 import com.example.coffeeroaster.ui.components.RoastLevelBadge
 import com.example.coffeeroaster.ui.components.RoastLevelSelector
@@ -305,8 +306,14 @@ fun SessionDetailScreen(
                 }
 
                 // Planned vs Actual Profile Execution Section
-                val plannedSteps = parsePlannedStepsFromJson(session.plannedStepsJson)
+                val plannedSteps = PlannedStepsJson.parse(session.plannedStepsJson)
                 if (plannedSteps.isNotEmpty()) {
+                    val rows = PlannedVsActualCalculator.compare(
+                        plannedSteps = plannedSteps,
+                        events = sessionData.events,
+                        firstCrackSeconds = session.firstCrackSeconds,
+                        secondCrackSeconds = session.secondCrackSeconds
+                    )
                     Text("Planned vs. Actual Profile Execution", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -314,53 +321,59 @@ fun SessionDetailScreen(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                     ) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            plannedSteps.forEachIndexed { index, step ->
-                                val min = step.elapsedTimeSeconds / 60
-                                val sec = step.elapsedTimeSeconds % 60
-                                val plannedTime = String.format("%02d:%02d", min, sec)
+                            rows.forEachIndexed { index, row ->
+                                val step = row.planned
+                                val isCrackRelative = step.timingReference != StepTimingReference.ROAST_START
+                                val previous = rows.getOrNull(index - 1)?.planned
+                                if (isCrackRelative && (previous == null || previous.timingReference == StepTimingReference.ROAST_START)) {
+                                    Text(
+                                        text = "After First Crack",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
 
-                                val stepConfirmedEvent = sessionData.events.find { ev ->
-                                    ev.notes?.contains("Step ${index + 1}") == true
-                                } ?: if (index == 0) sessionData.events.find { it.elapsedTimeSeconds == 0 } else null
+                                val plannedTime = ProfileTimeline.formatStepTime(step.timingReference, step.elapsedTimeSeconds)
+                                val plannedAbsText = if (isCrackRelative && row.plannedAbsoluteSeconds != null) {
+                                    " ≈ ${ProfileTimeline.formatClock(row.plannedAbsoluteSeconds)}"
+                                } else ""
+                                val plannedSettings = if (step.isCooling) "Cooling" else "Fan ${step.fanSetting}, Pwr ${step.powerSetting}"
 
-                                val isConfirmed = stepConfirmedEvent != null
-                                val actualTime = stepConfirmedEvent?.let {
-                                    val aMin = it.elapsedTimeSeconds / 60
-                                    val aSec = it.elapsedTimeSeconds % 60
-                                    String.format("%02d:%02d", aMin, aSec)
-                                } ?: "—"
+                                val isConfirmed = row.status.isConfirmed
+                                val actualText = if (isConfirmed && row.actualSeconds != null) {
+                                    val actualClock = ProfileTimeline.formatClock(row.actualSeconds)
+                                    val sinceCrack = if (isCrackRelative && row.plannedAbsoluteSeconds != null) {
+                                        val sinceRef = row.actualSeconds - (row.plannedAbsoluteSeconds - step.elapsedTimeSeconds)
+                                        " / ${step.timingReference.displayName} +${ProfileTimeline.formatClock(sinceRef)}"
+                                    } else ""
+                                    val actualSettings = if (step.isCooling) "Cooling" else
+                                        "Fan ${row.actualFanSetting ?: step.fanSetting}, Pwr ${row.actualPowerSetting ?: step.powerSetting}"
+                                    "Actual: $actualClock$sinceCrack ($actualSettings)"
+                                } else "Actual: Not confirmed"
 
-                                val timingDiffText = stepConfirmedEvent?.let { ev ->
-                                    val diff = ev.elapsedTimeSeconds - step.elapsedTimeSeconds
-                                    when {
-                                        diff > 0 -> "+${diff}s Late"
-                                        diff < 0 -> "${diff}s Early"
-                                        else -> "On Time"
-                                    }
-                                } ?: if (session.firstCrackSeconds != null && step.elapsedTimeSeconds > session.firstCrackSeconds) "Uncompleted (Ended by 1st Crack)" else "Uncompleted"
+                                val timingDiffText = if (isConfirmed) {
+                                    row.differenceSeconds?.let { ProfileTimeline.formatDifference(it) } ?: "Confirmed"
+                                } else row.status.label
 
                                 Column(
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = "Step ${index + 1} • Planned: $plannedTime (Fan ${step.fanSetting}, Pwr ${step.powerSetting})",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
+                                    Text(
+                                        text = "Step ${row.stepNumber} • Planned: $plannedTime$plannedAbsText ($plannedSettings)",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
 
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
-                                            text = if (isConfirmed) "Actual: $actualTime (Fan ${stepConfirmedEvent?.fanSetting ?: step.fanSetting}, Pwr ${stepConfirmedEvent?.powerSetting ?: step.powerSetting})" else "Actual: Uncompleted",
+                                            text = actualText,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                            modifier = Modifier.weight(1f)
                                         )
 
                                         Text(
@@ -663,28 +676,4 @@ fun TastingNoteDialog(
             }
         }
     )
-}
-
-private fun parsePlannedStepsFromJson(jsonString: String?): List<PlannedStepSnapshot> {
-    if (jsonString.isNullOrBlank()) return emptyList()
-    return try {
-        val arr = JSONArray(jsonString)
-        val list = mutableListOf<PlannedStepSnapshot>()
-        for (i in 0 until arr.length()) {
-            val obj = arr.getJSONObject(i)
-            list.add(
-                PlannedStepSnapshot(
-                    elapsedTimeSeconds = obj.getInt("elapsedTimeSeconds"),
-                    fanSetting = obj.getInt("fanSetting"),
-                    powerSetting = obj.getInt("powerSetting"),
-                    instructions = if (obj.isNull("instructions")) null else obj.optString("instructions"),
-                    isCooling = obj.optBoolean("isCooling", false),
-                    timingReference = StepTimingReference.fromName(if (obj.isNull("timingReference")) null else obj.optString("timingReference"))
-                )
-            )
-        }
-        list
-    } catch (e: Exception) {
-        emptyList()
-    }
 }

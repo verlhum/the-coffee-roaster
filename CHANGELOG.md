@@ -4,6 +4,31 @@ All notable changes to **The Coffee Roaster** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-22 — First-Crack-Relative Profile Steps
+
+Feature release (`versionName = "1.1.0"`, `versionCode = 12`, `BUILD_IDENTIFIER = "1.1.0-release"`). Same application ID (`com.verlhum.coffeeroaster`); Room schema stays at **version 3** (no migration); backup Format v1 unchanged.
+
+### Added
+- **After First Crack profile steps**: Each step has an **After First Crack** toggle (off = time from roast start, on = time from the recorded 1st crack; `1st Crack +00:00` = adjust immediately at first crack). Reuses the existing `StepTimingReference` enum and `profile_steps.timing_reference` column. Cooling steps support first-crack timing.
+- **Timeline grouping**: Roast-start steps are listed and executed before first-crack-relative steps, chronologically within each group. Identical times are allowed across groups and rejected within a group; the Roast Start `00:00` step remains required and cannot be deleted or moved away.
+- **Guided development steps**: After all roast-start steps are confirmed the guide shows **Waiting for First Crack**. Recording **1st Crack** leaves remaining roast-start steps uncompleted and immediately shows the first development step. Countdowns, due/overdue badges (`+MM:SS OVERDUE`), and the 3-cycle `#EF9A9A` flash are calculated from the actual first crack timestamp. Every adjustment still requires an explicit **Next**; steps are never auto-confirmed or skipped and cooling never starts on elapsed time. Development Time starts at `00:00` while total roast time keeps running; 2nd Crack does not reset it; confirming a cooling step starts the cooling timer and freezes roast and development durations.
+- **Planned vs. Actual**: Development steps are compared against the session's actual first crack time, shown as `1st Crack +MM:SS` with the resulting clock time. Unconfirmed steps are labelled *Skipped at 1st Crack*, *1st Crack not recorded*, or *Uncompleted*.
+- **Save Session as Profile**: Adjustments after a recorded 1st Crack become first-crack-relative steps (same-second ties resolved by recording order). Actual times are copied exactly; no `00:00` step or settings are invented when the session did not record them.
+
+### Changed
+- **Dropdown step entry**: Step time, fan, and power now use dropdowns — Minutes `0`–`20`, Seconds `0`–`55` in 5-second increments, Fan `1`–`9`, Power `1`–`9`. Existing steps at other times (e.g. `02:17`, `25:00`) are kept exactly and remain selectable. Fan/power are hidden for cooling steps.
+- **Add Step defaults**: New steps inherit the previous step's fan, power, time, and timing reference, with cooling off and blank instructions (fan/power come from the last non-cooling step). Turning on **After First Crack** for the profile's first first-crack step resets the time to `00:00`.
+- Planned duration shows `1st Crack +MM:SS` when it depends on the actual first crack.
+- Guided **Next** button height raised to 52dp; the step dialog's **After First Crack** and **Cooling Phase Event** rows are full-width toggle targets (≥ 48dp).
+
+### Fixed
+- Planned-step snapshots now carry each step's timing reference into live roasts and history (previously dropped, so every step was treated as roast-start).
+- Live roasts now order steps by timing reference first, then time (previously by seconds only, which would interleave groups).
+- Editing a step no longer resets its timing reference to Roast Start.
+- The prepared initial fan/power now always comes from the Roast Start `00:00` step, never a `1st Crack +00:00` step.
+- Active-roast recovery data is now stored as JSON, so instructions and notes containing commas or semicolons no longer corrupt the restored timeline. Recovery data from v1.0.x is still read, and comma-containing legacy fields are rejoined.
+- Planned vs. Actual step matching uses exact step numbers (`Step 1` no longer matches `Step 10`).
+
 ## [1.0.1] - 2026-12-16 — Focused UI Bug Fix Release
 
 Maintenance bug fix release (`versionName = "1.0.1"`, `versionCode = 11`, `BUILD_IDENTIFIER = "1.0.1-release"`).

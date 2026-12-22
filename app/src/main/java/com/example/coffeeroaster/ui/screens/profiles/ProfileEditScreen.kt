@@ -59,7 +59,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.horizontalScroll
 import com.example.coffeeroaster.data.model.RoastLevel
+import com.example.coffeeroaster.data.model.ProfileTimeline
 import com.example.coffeeroaster.data.model.StepTimingReference
+import com.example.coffeeroaster.ui.components.ValueDropdown
+import com.example.coffeeroaster.ui.viewmodel.StepDraftRules
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import com.example.coffeeroaster.ui.components.RoastLevelSelector
 import com.example.coffeeroaster.ui.viewmodel.ProfileEditViewModel
 import com.example.coffeeroaster.ui.viewmodel.ProfileStepUiModel
@@ -117,13 +124,19 @@ fun ProfileEditScreen(
 
     if (showStepDialog) {
         val currentStep = editingStepIndex?.let { index: Int -> uiState.steps.getOrNull(index) }
+        val draft = remember(editingStepIndex) { currentStep ?: viewModel.newStepDraft() }
         StepDialog(
-            existingStep = currentStep,
+            draft = draft,
+            isEditing = currentStep != null,
+            existingSteps = uiState.steps,
+            editingIndex = editingStepIndex,
+            errorMessage = uiState.errorMessage,
             onDismiss = {
+                viewModel.clearError()
                 showStepDialog = false
                 editingStepIndex = null
             },
-            onConfirm = { minutes: Int, seconds: Int, fan: Int, power: Int, instructions: String, isCooling: Boolean ->
+            onConfirm = { minutes: Int, seconds: Int, fan: Int, power: Int, instructions: String, isCooling: Boolean, timingReference: StepTimingReference ->
                 val success = viewModel.addOrUpdateStep(
                     stepIndex = editingStepIndex,
                     minutes = minutes,
@@ -131,7 +144,8 @@ fun ProfileEditScreen(
                     fan = fan,
                     power = power,
                     instructions = instructions,
-                    isCooling = isCooling
+                    isCooling = isCooling,
+                    timingReference = timingReference
                 )
                 if (success) {
                     showStepDialog = false
@@ -252,9 +266,14 @@ fun ProfileEditScreen(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        val cooling = uiState.steps.find { it.isCooling }
+                        val durationStep = uiState.plannedDurationStep
                         Text(
-                            text = if (cooling != null) "Derived from COOLING step at ${String.format("%02d:%02d", cooling.minutes, cooling.seconds)}" else "Derived from last timeline step",
+                            text = when {
+                                durationStep == null -> "Derived from last timeline step"
+                                durationStep.isCooling && durationStep.isAfterFirstCrack -> "Derived from COOLING step; total time depends on actual 1st crack"
+                                durationStep.isCooling -> "Derived from COOLING step at ${durationStep.formattedTime}"
+                                else -> "Derived from last timeline step"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
                         )
@@ -276,9 +295,11 @@ fun ProfileEditScreen(
 
                 Button(
                     onClick = {
+                        viewModel.clearError()
                         editingStepIndex = null
                         showStepDialog = true
-                    }
+                    },
+                    modifier = Modifier.testTag("add-step-button")
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null)
                     Spacer(modifier = Modifier.width(4.dp))
@@ -286,11 +307,22 @@ fun ProfileEditScreen(
                 }
             }
 
-            // Steps List
+            // Steps List: Roast Start group, then After First Crack group
+            val hasFirstCrackGroup = uiState.steps.any { it.isAfterFirstCrack }
             uiState.steps.forEachIndexed { index: Int, step: ProfileStepUiModel ->
+                val previous = uiState.steps.getOrNull(index - 1)
+                if (hasFirstCrackGroup && (previous == null || previous.isAfterFirstCrack != step.isAfterFirstCrack)) {
+                    Text(
+                        text = if (step.isAfterFirstCrack) "After First Crack" else "Before First Crack",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 StepCard(
                     step = step,
                     onEdit = {
+                        viewModel.clearError()
                         editingStepIndex = index
                         showStepDialog = true
                     },
@@ -327,7 +359,7 @@ fun StepCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val formattedTime = String.format("%02d:%02d", step.minutes, step.seconds)
+    val formattedTime = step.formattedTime
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -345,7 +377,7 @@ fun StepCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "$formattedTime ${if (step.isCooling) "• COOLING" else ""}",
+                    text = formattedTime + if (step.isCooling) " • COOLING" else "",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = if (step.isCooling) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
@@ -383,76 +415,155 @@ fun StepCard(
 
 @Composable
 fun StepDialog(
-    existingStep: ProfileStepUiModel?,
+    draft: ProfileStepUiModel,
+    isEditing: Boolean,
+    existingSteps: List<ProfileStepUiModel>,
+    editingIndex: Int?,
     onDismiss: () -> Unit,
-    onConfirm: (minutes: Int, seconds: Int, fan: Int, power: Int, instructions: String, isCooling: Boolean) -> Unit
+    onConfirm: (minutes: Int, seconds: Int, fan: Int, power: Int, instructions: String, isCooling: Boolean, timingReference: StepTimingReference) -> Unit,
+    errorMessage: String? = null
 ) {
-    var minutesText by remember { mutableStateOf(existingStep?.minutes?.toString() ?: "0") }
-    var secondsText by remember { mutableStateOf(existingStep?.seconds?.toString() ?: "0") }
-    var fan by remember { mutableIntStateOf(existingStep?.fanSetting ?: 9) }
-    var power by remember { mutableIntStateOf(existingStep?.powerSetting ?: 5) }
-    var instructions by remember { mutableStateOf(existingStep?.instructions ?: "") }
-    var isCooling by remember { mutableStateOf(existingStep?.isCooling ?: false) }
+    var minutes by remember { mutableIntStateOf(draft.minutes) }
+    var seconds by remember { mutableIntStateOf(draft.seconds) }
+    var fan by remember { mutableIntStateOf(draft.fanSetting) }
+    var power by remember { mutableIntStateOf(draft.powerSetting) }
+    var instructions by remember { mutableStateOf(draft.instructions) }
+    var isCooling by remember { mutableStateOf(draft.isCooling) }
+    var afterFirstCrack by remember { mutableStateOf(draft.isAfterFirstCrack) }
+
+    // Existing values outside the dropdown increments stay selectable (never silently rounded).
+    val minuteOptions = remember(draft) { ProfileTimeline.minuteOptions(draft.minutes) }
+    val secondOptions = remember(draft) { ProfileTimeline.secondOptions(draft.seconds) }
+    val isNonStandardTime = !ProfileTimeline.isStandardMinute(minutes) || !ProfileTimeline.isStandardSecond(seconds)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (existingStep != null) "Edit Step" else "Add Timeline Step") },
+        title = { Text(if (isEditing) "Edit Step" else "Add Timeline Step") },
         text = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.verticalScroll(rememberScrollState())
             ) {
-                // Time Entry: MM : SS
-                Text("Elapsed Time (MM:SS)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                // Timing reference toggle (whole row is the touch target)
+                val onAfterFirstCrackChange: (Boolean) -> Unit = { isChecked ->
+                    val (m, sec) = StepDraftRules.timeAfterFirstCrackToggle(
+                        enabled = isChecked,
+                        currentMinutes = minutes,
+                        currentSeconds = seconds,
+                        steps = existingSteps,
+                        editingIndex = editingIndex
+                    )
+                    minutes = m
+                    seconds = sec
+                    afterFirstCrack = isChecked
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = afterFirstCrack,
+                            role = Role.Switch,
+                            onValueChange = onAfterFirstCrackChange
+                        )
+                        .testTag("step-after-first-crack-switch"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("After First Crack", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (afterFirstCrack) "Time is measured from 1st crack" else "Time is measured from roast start",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = afterFirstCrack, onCheckedChange = null)
+                }
+
+                // Time Entry: MM : SS dropdowns
+                Text(
+                    text = if (afterFirstCrack) "Time After First Crack (MM:SS)" else "Time After Roast Start (MM:SS)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
-                        value = minutesText,
-                        onValueChange = { text: String -> minutesText = text.filter { char -> char.isDigit() } },
-                        label = { Text("Min") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
+                    ValueDropdown(
+                        label = "Min",
+                        selected = minutes,
+                        options = minuteOptions,
+                        onSelected = { minutes = it },
+                        testTag = "step-minutes-dropdown",
+                        display = { String.format("%02d", it) },
                         modifier = Modifier.weight(1f)
                     )
                     Text(":", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    OutlinedTextField(
-                        value = secondsText,
-                        onValueChange = { text: String -> secondsText = text.filter { char -> char.isDigit() } },
-                        label = { Text("Sec") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
+                    ValueDropdown(
+                        label = "Sec",
+                        selected = seconds,
+                        options = secondOptions,
+                        onSelected = { seconds = it },
+                        testTag = "step-seconds-dropdown",
+                        display = { String.format("%02d", it) },
                         modifier = Modifier.weight(1f)
                     )
                 }
+                if (isNonStandardTime) {
+                    Text(
+                        text = "This existing time is outside the standard dropdown increments and is kept exactly as saved unless you change it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
 
-                // Cooling Toggle
+                // Cooling Toggle (whole row is the touch target)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = isCooling,
+                            role = Role.Switch,
+                            onValueChange = { isChecked: Boolean -> isCooling = isChecked }
+                        )
+                        .testTag("step-cooling-switch"),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Cooling Phase Event", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = isCooling, onCheckedChange = { isChecked: Boolean -> isCooling = isChecked })
+                    Switch(checked = isCooling, onCheckedChange = null)
                 }
 
                 if (!isCooling) {
-                    // Fan Control 1-9
-                    NumberSelector(
-                        label = "Fan Speed (1–9)",
-                        value = fan,
-                        onDecrease = { if (fan > 1) fan-- },
-                        onIncrease = { if (fan < 9) fan++ }
-                    )
-
-                    // Power Control 1-9
-                    NumberSelector(
-                        label = "Power Level (1–9)",
-                        value = power,
-                        onDecrease = { if (power > 1) power-- },
-                        onIncrease = { if (power < 9) power++ }
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ValueDropdown(
+                            label = "Fan (1–9)",
+                            selected = fan,
+                            options = ProfileTimeline.FAN_OPTIONS,
+                            onSelected = { fan = it },
+                            testTag = "step-fan-dropdown",
+                            modifier = Modifier.weight(1f)
+                        )
+                        ValueDropdown(
+                            label = "Power (1–9)",
+                            selected = power,
+                            options = ProfileTimeline.POWER_OPTIONS,
+                            onSelected = { power = it },
+                            testTag = "step-power-dropdown",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
 
                 OutlinedTextField(
@@ -468,10 +579,15 @@ fun StepDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val min = minutesText.toIntOrNull() ?: 0
-                    val sec = secondsText.toIntOrNull() ?: 0
-                    onConfirm(min, sec, fan, power, instructions, isCooling)
-                }
+                    // Keep a legacy 2nd Crack reference untouched unless the toggle was changed.
+                    val reference = when {
+                        !afterFirstCrack -> StepTimingReference.ROAST_START
+                        draft.timingReference == StepTimingReference.SECOND_CRACK -> StepTimingReference.SECOND_CRACK
+                        else -> StepTimingReference.FIRST_CRACK
+                    }
+                    onConfirm(minutes, seconds, fan, power, instructions, isCooling, reference)
+                },
+                modifier = Modifier.testTag("step-save-button")
             ) {
                 Text("Save Step")
             }
@@ -482,46 +598,4 @@ fun StepDialog(
             }
         }
     )
-}
-
-@Composable
-fun NumberSelector(
-    label: String,
-    value: Int,
-    onDecrease: () -> Unit,
-    onIncrease: () -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(text = label, style = MaterialTheme.typography.bodyMedium)
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
-                onClick = onDecrease,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer)
-                    .size(36.dp)
-            ) {
-                Icon(Icons.Default.Remove, contentDescription = "Decrease", tint = MaterialTheme.colorScheme.onPrimaryContainer)
-            }
-
-            Box(modifier = Modifier.width(36.dp), contentAlignment = Alignment.Center) {
-                Text(text = "$value", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            }
-
-            IconButton(
-                onClick = onIncrease,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer)
-                    .size(36.dp)
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Increase", tint = MaterialTheme.colorScheme.onPrimaryContainer)
-            }
-        }
-    }
 }

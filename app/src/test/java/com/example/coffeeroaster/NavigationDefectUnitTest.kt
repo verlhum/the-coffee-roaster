@@ -586,9 +586,9 @@ class NavigationDefectUnitTest {
     @Test
     fun testAppVersioningAndBuildConfig() {
         assertEquals("com.verlhum.coffeeroaster", com.example.coffeeroaster.BuildConfig.APPLICATION_ID)
-        assertEquals("1.0.1", com.example.coffeeroaster.BuildConfig.VERSION_NAME)
-        assertEquals(11, com.example.coffeeroaster.BuildConfig.VERSION_CODE)
-        assertEquals("1.0.1-release", com.example.coffeeroaster.BuildConfig.BUILD_IDENTIFIER)
+        assertEquals("1.1.0", com.example.coffeeroaster.BuildConfig.VERSION_NAME)
+        assertEquals(12, com.example.coffeeroaster.BuildConfig.VERSION_CODE)
+        assertEquals("1.1.0-release", com.example.coffeeroaster.BuildConfig.BUILD_IDENTIFIER)
     }
 
     @Test

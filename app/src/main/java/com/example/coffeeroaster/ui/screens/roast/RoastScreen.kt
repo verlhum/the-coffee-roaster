@@ -66,6 +66,8 @@ import androidx.compose.ui.unit.sp
 import com.example.coffeeroaster.data.database.entity.CoffeeBeanEntity
 import com.example.coffeeroaster.data.database.entity.RoastProfileEntity
 import com.example.coffeeroaster.data.model.DataValidator
+import com.example.coffeeroaster.data.model.ProfileTimeline
+import androidx.compose.ui.platform.testTag
 import com.example.coffeeroaster.data.model.RoastLevel
 import com.example.coffeeroaster.data.model.StepTimingReference
 import com.example.coffeeroaster.data.roast.ActiveRoastState
@@ -113,8 +115,9 @@ fun RoastScreen(
     val alertedStepIndex = activeState.lastAlertedStepIndex
 
     // Trigger 3 cycles of 400ms red / 400ms normal background ONCE per pending step when due or overdue
+    // (Roast Start steps before 1st Crack, and 1st-Crack-relative development steps after it)
     LaunchedEffect(alertedStepIndex) {
-        if (alertedStepIndex != null && !activeState.isCooling && activeState.firstCrackSeconds == null && isAnimationEnabled) {
+        if (alertedStepIndex != null && !activeState.isCooling && isAnimationEnabled) {
             repeat(3) {
                 isFlashingRed = true
                 delay(400L)
@@ -671,26 +674,12 @@ fun GuidedStepCard(
             Spacer(modifier = Modifier.height(12.dp))
 
             val isFirstCrackRecorded = activeState.firstCrackSeconds != null
+            val nextIndex = activeState.nextPlannedStepIndex
 
-            if (isFirstCrackRecorded) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-                ) {
-                    Text(
-                        text = "1st Crack recorded. Guided step progression finished. Timer continuing.",
-                        modifier = Modifier.padding(14.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
-            } else if (nextStep != null) {
-                val nextStepNum = activeState.currentStepIndex + 2
-                val min = nextStep.elapsedTimeSeconds / 60
-                val sec = nextStep.elapsedTimeSeconds % 60
-                val formattedNextTime = String.format("%02d:%02d", min, sec)
+            if (nextStep != null && nextIndex != null) {
+                val nextStepNum = nextIndex + 1
+                val formattedNextTime = ProfileTimeline.formatStepTime(nextStep.timingReference, nextStep.elapsedTimeSeconds)
+                val referenceOccurred = activeState.isReferenceEventOccurred(nextStep)
 
                 val isDue = activeState.isNextStepDue
                 val overdueSec = activeState.overdueSeconds
@@ -709,11 +698,21 @@ fun GuidedStepCard(
                 }
 
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("guided-next-step-card"),
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(containerColor = cardBg)
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
+                        if (nextStep.timingReference != StepTimingReference.ROAST_START) {
+                            Text(
+                                text = "DEVELOPMENT STEP",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = contentColor.copy(alpha = 0.8f)
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -723,14 +722,19 @@ fun GuidedStepCard(
                                 text = "NEXT: Step $nextStepNum at $formattedNextTime",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = contentColor
+                                color = contentColor,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
 
                             if (activeState.isActive) {
-                                if (overdueSec > 0) {
-                                    val ovMin = overdueSec / 60
-                                    val ovSec = overdueSec % 60
-                                    val formattedOverdue = String.format("+%02d:%02d", ovMin, ovSec)
+                                if (!referenceOccurred) {
+                                    Text(
+                                        text = "Awaiting ${nextStep.timingReference.displayName}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = contentColor.copy(alpha = 0.8f)
+                                    )
+                                } else if (overdueSec > 0) {
+                                    val formattedOverdue = "+" + ProfileTimeline.formatClock(overdueSec)
                                     Text(
                                         text = "$formattedOverdue OVERDUE",
                                         style = MaterialTheme.typography.labelMedium,
@@ -758,7 +762,7 @@ fun GuidedStepCard(
                         Spacer(modifier = Modifier.height(4.dp))
 
                         Text(
-                            text = if (nextStep.isCooling) "Target: COOLING phase" else "Target: Fan ${nextStep.fanSetting}, Power ${nextStep.powerSetting}" +
+                            text = (if (nextStep.isCooling) "Target: COOLING phase" else "Target: Fan ${nextStep.fanSetting}, Power ${nextStep.powerSetting}") +
                                     if (!nextStep.instructions.isNullOrBlank()) " (${nextStep.instructions})" else "",
                             style = MaterialTheme.typography.bodyMedium,
                             color = contentColor
@@ -768,11 +772,14 @@ fun GuidedStepCard(
 
                         Button(
                             onClick = onNextStep,
-                            enabled = activeState.isActive,
+                            enabled = activeState.isActive && referenceOccurred,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (overdueSec > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                             ),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("guided-next-button")
                         ) {
                             Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
                             Spacer(modifier = Modifier.width(6.dp))
@@ -785,13 +792,22 @@ fun GuidedStepCard(
                     }
                 }
             } else {
+                val statusText = when {
+                    activeState.isCooling -> "Cooling phase active. Guided step progression finished."
+                    isFirstCrackRecorded && activeState.hasCrackRelativeSteps -> "All development steps confirmed. Timer continuing."
+                    isFirstCrackRecorded -> "1st Crack recorded. Guided step progression finished. Timer continuing."
+                    activeState.hasCrackRelativeSteps -> "All pre-crack steps confirmed. Waiting for First Crack."
+                    else -> "All scheduled steps confirmed. Waiting for First Crack."
+                }
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("guided-status-card"),
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
                 ) {
                     Text(
-                        text = "All scheduled steps confirmed. Waiting for First Crack.",
+                        text = statusText,
                         modifier = Modifier.padding(14.dp),
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Bold,

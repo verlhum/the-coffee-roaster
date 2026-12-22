@@ -3,6 +3,7 @@ package com.example.coffeeroaster.data.roast
 import android.content.Context
 import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
+import com.example.coffeeroaster.data.model.ProfileTimeline
 import com.example.coffeeroaster.data.model.RoastLevel
 import com.example.coffeeroaster.data.model.SessionEventType
 import kotlinx.coroutines.CoroutineScope
@@ -82,7 +83,8 @@ class ActiveRoastManager private constructor(context: Context) {
             startRealtimeMillis = 0L,
             totalRoastDurationSeconds = 0,
             coolingDurationSeconds = 0,
-            plannedSteps = plannedSteps.sortedBy { it.elapsedTimeSeconds },
+            // Roast Start steps first, then 1st-Crack-relative steps; chronological within each group.
+            plannedSteps = ProfileTimeline.sorted(plannedSteps, { it.timingReference }, { it.elapsedTimeSeconds }),
             events = emptyList()
         )
 
@@ -187,28 +189,37 @@ class ActiveRoastManager private constructor(context: Context) {
             }
         }
 
-        var updatedState = current.copy(
-            totalRoastDurationSeconds = roastSec,
-            coolingDurationSeconds = coolSec,
-            isDeviceRebootDetected = isReboot
+        val updatedState = withDueStepAlert(
+            current.copy(
+                totalRoastDurationSeconds = roastSec,
+                coolingDurationSeconds = coolSec,
+                isDeviceRebootDetected = isReboot
+            )
         )
-
-        // Check planned step alert triggers
-        val nextStep = updatedState.nextPlannedStep
-        val nextIndex = updatedState.nextPlannedStepIndex
-        if (nextStep != null && nextIndex != null && nextIndex != updatedState.lastAlertedStepIndex) {
-            val scheduledAbs: Int? = updatedState.getScheduledAbsoluteSeconds(nextStep)
-            if (scheduledAbs != null && roastSec >= scheduledAbs) {
-                updatedState = updatedState.copy(lastAlertedStepIndex = nextIndex)
-            }
-        }
 
         _state.value = updatedState
     }
 
+    /**
+     * Marks the pending step as alerted (triggering the one-time 3-cycle visual flash) when it is
+     * due or overdue and has not been alerted yet. Never confirms or advances a step.
+     */
+    private fun withDueStepAlert(state: ActiveRoastState): ActiveRoastState {
+        val nextStep = state.nextPlannedStep ?: return state
+        val nextIndex = state.nextPlannedStepIndex ?: return state
+        if (nextIndex == state.lastAlertedStepIndex) return state
+        val scheduledAbs = state.getScheduledAbsoluteSeconds(nextStep) ?: return state
+        return if (state.totalRoastDurationSeconds >= scheduledAbs) {
+            state.copy(lastAlertedStepIndex = nextIndex)
+        } else {
+            state
+        }
+    }
+
+    /** Test helper simulating elapsed roast time (also runs the same due-step alert check as the ticker). */
     @VisibleForTesting
     fun setSimulatedDurationForTesting(seconds: Int) {
-        _state.value = _state.value.copy(totalRoastDurationSeconds = seconds)
+        _state.value = withDueStepAlert(_state.value.copy(totalRoastDurationSeconds = seconds))
     }
 
     fun changeFan(newFan: Int) {
@@ -258,9 +269,14 @@ class ActiveRoastManager private constructor(context: Context) {
             eventType = SessionEventType.FIRST_CRACK,
             notes = "1st Crack Recorded"
         )
-        val newState = current.copy(
-            firstCrackSeconds = sec,
-            events = current.events + event
+        // Recording 1st Crack immediately exposes the first 1st-Crack-relative step (if any).
+        // Unconfirmed Roast Start steps are left unconfirmed; settings only change on Next.
+        // A step scheduled at 1st Crack +00:00 is due at once and triggers the visual alert.
+        val newState = withDueStepAlert(
+            current.copy(
+                firstCrackSeconds = sec,
+                events = current.events + event
+            )
         )
         _state.value = newState
         saveStateToPreferences(newState)
@@ -320,17 +336,22 @@ class ActiveRoastManager private constructor(context: Context) {
         if (lastStepConfirmTimeMillis != 0L && now - lastStepConfirmTimeMillis < 500L) return
         lastStepConfirmTimeMillis = now
 
-        val nextIndex = current.currentStepIndex + 1
+        val nextIndex = current.nextPlannedStepIndex ?: return
 
+        // Actual confirmation time is always recorded relative to roast start.
         val event = RecordedEventItem(
             elapsedTimeSeconds = current.totalRoastDurationSeconds,
             eventType = if (nextStep.isCooling) SessionEventType.COOLING_START else SessionEventType.OTHER,
-            fanSetting = nextStep.fanSetting,
-            powerSetting = nextStep.powerSetting,
-            notes = "Step ${nextIndex + 1}: Fan ${nextStep.fanSetting}, Power ${nextStep.powerSetting}"
+            fanSetting = if (nextStep.isCooling) 9 else nextStep.fanSetting,
+            powerSetting = if (nextStep.isCooling) 1 else nextStep.powerSetting,
+            notes = if (nextStep.isCooling) {
+                "Step ${nextIndex + 1}: Cooling (Fan 9, Power 1)"
+            } else {
+                "Step ${nextIndex + 1}: Fan ${nextStep.fanSetting}, Power ${nextStep.powerSetting}"
+            }
         )
 
-        var newState = if (nextStep.isCooling) {
+        val newState = if (nextStep.isCooling) {
             val nowRealtime = SystemClock.elapsedRealtime()
             current.copy(
                 isCooling = true,
@@ -351,17 +372,10 @@ class ActiveRoastManager private constructor(context: Context) {
         }
 
         // Check if newly displayed next step is already overdue upon pressing Next
-        val newNextStep = newState.nextPlannedStep
-        val newNextIndex = newState.nextPlannedStepIndex
-        if (newNextStep != null && newNextIndex != null && newNextIndex != newState.lastAlertedStepIndex) {
-            val scheduledAbs = newState.getScheduledAbsoluteSeconds(newNextStep)
-            if (scheduledAbs != null && newState.totalRoastDurationSeconds >= scheduledAbs) {
-                newState = newState.copy(lastAlertedStepIndex = newNextIndex)
-            }
-        }
+        val alertedState = withDueStepAlert(newState)
 
-        _state.value = newState
-        saveStateToPreferences(newState)
+        _state.value = alertedState
+        saveStateToPreferences(alertedState)
     }
 
     fun addObservationNote(noteText: String) {
